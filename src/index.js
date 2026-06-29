@@ -4,6 +4,7 @@ const helmet = require("helmet");
 require("dotenv").config();
 
 const pool = require("./config/db");
+const authRouter = require("./modules/auth/auth.router");
 
 const app = express();
 
@@ -24,6 +25,17 @@ app.get("/health", async (req, res) => {
       .status(500)
       .json({ status: "error", message: "Database connection failed" });
   }
+});
+
+app.use("/api/auth", authRouter);
+
+const { authenticate } = require("./middleware/auth");
+
+app.get("/api/protected", authenticate, (req, res) => {
+  res.json({
+    status: "success",
+    message: `Welcome ${req.user.userId}, your role is ${req.user.role}`,
+  });
 });
 
 const PORT = process.env.PORT || 5000;
