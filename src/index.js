@@ -1,20 +1,34 @@
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const http = require("http");
+const { Server } = require("socket.io");
 require("dotenv").config();
 
 const pool = require("./config/db");
 const authRouter = require("./modules/auth/auth.router");
+const walletRouter = require("./modules/wallet/wallet.router");
+const paymentsRouter = require("./modules/payments/payments.router");
 
 const app = express();
+const server = http.createServer(app);
 
-const walletRouter = require("./modules/wallet/wallet.router");
+// Socket.io setup
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"],
+  },
+});
+
+// Make io accessible in route handlers
+app.set("io", io);
 
 app.use(helmet());
 app.use(cors());
 app.use(express.json());
-app.use("/api/wallet", walletRouter);
 
+// Health check
 app.get("/health", async (req, res) => {
   try {
     await pool.query("SELECT NOW()");
@@ -30,10 +44,8 @@ app.get("/health", async (req, res) => {
   }
 });
 
-app.use("/api/auth", authRouter);
-
+// Routes
 const { authenticate } = require("./middleware/auth");
-
 app.get("/api/protected", authenticate, (req, res) => {
   res.json({
     status: "success",
@@ -41,7 +53,28 @@ app.get("/api/protected", authenticate, (req, res) => {
   });
 });
 
+app.use("/api/auth", authRouter);
+app.use("/api/wallet", walletRouter);
+app.use("/api/payments", paymentsRouter);
+
+// Socket.io connection handler
+io.on("connection", (socket) => {
+  console.log(`🔌 Client connected: ${socket.id}`);
+
+  // Admins join a dedicated room to receive payment notifications
+  socket.on("join_admin_room", (data) => {
+    if (data.role === "admin" || data.role === "super_admin") {
+      socket.join("admins");
+      console.log(`👮 Admin joined notification room: ${socket.id}`);
+    }
+  });
+
+  socket.on("disconnect", () => {
+    console.log(`🔌 Client disconnected: ${socket.id}`);
+  });
+});
+
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
+server.listen(PORT, () => {
   console.log(`🎰 Nova Play server running on port ${PORT}`);
 });
