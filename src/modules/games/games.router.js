@@ -2,6 +2,78 @@ const express = require("express");
 const router = express.Router();
 const gamesController = require("./games.controller");
 const { authenticate, authorizeAdmin } = require("../../middleware/auth");
+const spinService = require("./spin.service");
+const { awardBonus } = require("./bonus.service");
+const { getBonusHistory } = require("./bonus.service");
+const { getSpinHistory } = require("./spin.service");
+
+// Spin & Win
+router.post("/spin", authenticate, async (req, res) => {
+  try {
+    const { betAmount, currency } = req.body;
+
+    if (!betAmount || betAmount <= 0) {
+      return res.status(400).json({
+        status: "error",
+        message: "Valid bet amount is required",
+      });
+    }
+
+    const result = await spinService.spin(
+      req.user.userId,
+      betAmount,
+      currency || "USD",
+    );
+
+    // Broadcast big wins to all players
+    if (result.payout >= 10000) {
+      const io = req.app.get("io");
+      io.emit("big_win", {
+        username: req.user.userId,
+        prize_tier: result.prize_tier,
+        payout: result.payout,
+        message: result.message,
+      });
+    }
+
+    return res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (err) {
+    if (err.message === "Insufficient balance") {
+      return res.status(400).json({ status: "error", message: err.message });
+    }
+    console.error("Spin error:", err);
+    return res
+      .status(500)
+      .json({ status: "error", message: "Could not process spin" });
+  }
+});
+
+// Spin history
+router.get("/spin/history", authenticate, async (req, res) => {
+  try {
+    const history = await getSpinHistory(req.user.userId);
+    return res.status(200).json({ status: "success", data: history });
+  } catch (err) {
+    return res
+      .status(500)
+      .json({ status: "error", message: "Could not retrieve spin history" });
+  }
+});
+
+// Bonus history
+router.get("/bonuses", authenticate, async (req, res) => {
+  try {
+    const bonuses = await getBonusHistory(req.user.userId);
+    return res.status(200).json({ status: "success", data: bonuses });
+  } catch (err) {
+    return res
+      .status(500)
+      .json({ status: "error", message: "Could not retrieve bonuses" });
+  }
+});
 
 // Public routes
 router.get("/history", gamesController.getGameHistory);

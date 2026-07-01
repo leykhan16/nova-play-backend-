@@ -1,6 +1,5 @@
 const pool = require("../../config/db");
 
-// Get wallet and calculated balance for a user
 const getWallet = async (userId) => {
   const walletResult = await pool.query(
     `SELECT id, currency, created_at FROM wallets WHERE user_id = $1`,
@@ -13,7 +12,6 @@ const getWallet = async (userId) => {
 
   const wallet = walletResult.rows[0];
 
-  // Calculate balance from ledger
   const balanceResult = await pool.query(
     `SELECT COALESCE(SUM(amount), 0) AS balance
      FROM transactions
@@ -27,7 +25,6 @@ const getWallet = async (userId) => {
   };
 };
 
-// Get transaction history for a user
 const getTransactions = async (userId) => {
   const walletResult = await pool.query(
     `SELECT id FROM wallets WHERE user_id = $1`,
@@ -51,7 +48,6 @@ const getTransactions = async (userId) => {
   return result.rows;
 };
 
-// Internal credit function — used by payments and game payout
 const credit = async (
   client,
   walletId,
@@ -70,7 +66,6 @@ const credit = async (
   return result.rows[0];
 };
 
-// Internal debit function — used by bet placement
 const debit = async (
   client,
   walletId,
@@ -79,7 +74,6 @@ const debit = async (
   transactionType,
   referenceId = null,
 ) => {
-  // Check balance first
   const balanceResult = await client.query(
     `SELECT COALESCE(SUM(amount), 0) AS balance
      FROM transactions
@@ -103,4 +97,45 @@ const debit = async (
   return result.rows[0];
 };
 
-module.exports = { getWallet, getTransactions, credit, debit };
+const withdraw = async (userId, amount, currency) => {
+  if (amount < 5000) {
+    throw new Error("Minimum withdrawal amount is $5000");
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const walletResult = await client.query(
+      `SELECT id FROM wallets WHERE user_id = $1 AND currency = $2`,
+      [userId, currency || "USD"],
+    );
+
+    if (walletResult.rows.length === 0) {
+      throw new Error("Wallet not found");
+    }
+
+    const walletId = walletResult.rows[0].id;
+
+    const transaction = await debit(
+      client,
+      walletId,
+      amount,
+      currency || "USD",
+      "withdrawal",
+      null,
+    );
+
+    await client.query("COMMIT");
+
+    return transaction;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+module.exports = { getWallet, getTransactions, credit, debit, withdraw };

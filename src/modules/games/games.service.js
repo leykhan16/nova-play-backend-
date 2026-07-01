@@ -6,6 +6,7 @@ const {
   verifyRound,
 } = require("./provably-fair");
 const { debit, credit } = require("../wallet/wallet.service");
+const { awardBonus } = require("./bonus.service");
 
 // Create a new game round — called before round starts
 const createGame = async () => {
@@ -55,6 +56,32 @@ const endGame = async (gameId, crashPoint, serverSeed) => {
      RETURNING *`,
     [crashPoint, gameId],
   );
+  // Award consolation bonus to all losing bets
+  const losingBets = await pool.query(
+    `SELECT * FROM bets WHERE game_id = $1 AND outcome = 'loss'`,
+    [gameId],
+  );
+
+  for (const losingBet of losingBets.rows) {
+    const losingClient = await pool.connect();
+    try {
+      await losingClient.query("BEGIN");
+      await awardBonus(
+        losingClient,
+        losingBet.user_id,
+        losingBet.id,
+        losingBet.amount,
+        losingBet.currency,
+        "loss",
+      );
+      await losingClient.query("COMMIT");
+    } catch (err) {
+      await losingClient.query("ROLLBACK");
+      console.error("Bonus award error:", err);
+    } finally {
+      losingClient.release();
+    }
+  }
 
   if (result.rows.length === 0) {
     throw new Error("Game not found or not running");
@@ -120,6 +147,9 @@ const placeBet = async (userId, gameId, amount, currency) => {
 
     // Debit wallet — bet amount locked
     await debit(client, walletId, amount, currency, "bet", bet.id);
+
+    // Award winner bonus
+    await awardBonus(client, userId, betId, bet.amount, bet.currency, "win");
 
     await client.query("COMMIT");
 
