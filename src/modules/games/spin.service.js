@@ -7,10 +7,11 @@ const crypto = require("crypto");
 // Prize tier weights — harder to land bigger prizes
 // Total weight = 1000
 const PRIZE_TIERS = [
-  { tier: "1000", payout: 1000, weight: 600 }, // 60% chance
-  { tier: "10000", payout: 10000, weight: 300 }, // 30% chance
-  { tier: "50000", payout: 50000, weight: 90 }, // 9%  chance
-  { tier: "prize", payout: null, weight: 10 }, // 1%  chance — physical prize
+  { tier: "1000", payout: 1000, weight: 280 }, // 28% chance
+  { tier: "10000", payout: 10000, weight: 120 }, // 12% chance
+  { tier: "50000", payout: 50000, weight: 40 }, // 4%  chance
+  { tier: "prize", payout: null, weight: 10 }, // 1%  chance
+  { tier: "loss", payout: 0, weight: 550 }, // 55% chance — house wins
 ];
 
 // Derive spin outcome from server seed — provably fair
@@ -97,6 +98,46 @@ const spin = async (userId, betAmount, currency) => {
     let prize = null;
     let payout = outcome.payout;
     let prizeId = null;
+
+    // Handle loss — house wins
+    if (outcome.tier === "loss") {
+      // Record spin result
+      const spinResult = await client.query(
+        `INSERT INTO spin_results 
+      (user_id, game_id, bet_amount, currency, prize_tier, payout, seed_hash, status)
+     VALUES ($1, $2, $3, $4, 'loss', 0, $5, 'completed')
+     RETURNING *`,
+        [userId, gameId, betAmount, currency, seedHash],
+      );
+
+      await client.query(
+        `UPDATE bets SET outcome = 'loss', payout = 0 WHERE id = $1`,
+        [bet.id],
+      );
+
+      // Award consolation bonus on loss
+      const bonus = await awardBonus(
+        client,
+        userId,
+        bet.id,
+        betAmount,
+        currency,
+        "loss",
+      );
+
+      await client.query("COMMIT");
+
+      return {
+        spin: spinResult.rows[0],
+        prize_tier: "loss",
+        payout: 0,
+        prize: null,
+        bonus_awarded: bonus.amount,
+        server_seed: serverSeed,
+        seed_hash: seedHash,
+        message: `💀 Better luck next time! You earned a $${bonus.amount} consolation bonus.`,
+      };
+    }
 
     // If physical prize tier — pick a random prize
     if (outcome.tier === "prize") {

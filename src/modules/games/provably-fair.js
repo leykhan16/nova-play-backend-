@@ -1,51 +1,34 @@
-const crypto = require("crypto");
+const crypto = require('crypto');
 
-// Generate a cryptographically secure random server seed
 const generateServerSeed = () => {
-  return crypto.randomBytes(32).toString("hex");
+  return crypto.randomBytes(32).toString('hex');
 };
 
-// Hash the server seed — published before round starts
 const hashServerSeed = (serverSeed) => {
-  return crypto.createHash("sha256").update(serverSeed).digest("hex");
+  return crypto.createHash('sha256').update(serverSeed).digest('hex');
 };
 
-// Derive crash point from server seed
-// This is deterministic — same seed always produces same crash point
 const generateCrashPoint = (serverSeed) => {
-  const hash = crypto.createHash("sha256").update(serverSeed).digest("hex");
-
-  // Take first 8 characters of hash and convert to integer
+  const hash = crypto.createHash('sha256').update(serverSeed).digest('hex');
   const hashInt = parseInt(hash.slice(0, 8), 16);
-
-  // Maximum value of 8 hex characters
   const maxHashInt = 0xffffffff;
-
-  // House edge — 4%
   const houseEdge = 0.04;
 
-  // If hash falls in house edge range → instant crash at 1.00x
-  if (hashInt < maxHashInt * houseEdge) {
-    return 1.0;
-  }
+  if (hashInt < maxHashInt * houseEdge) return 1.00;
 
-  // Otherwise derive multiplier
-  // Formula produces a distribution where:
-  // ~50% of games crash below 2x
-  // ~10% of games crash above 10x
-  // ~1%  of games crash above 100x
-  const crashPoint = (maxHashInt / (maxHashInt - hashInt)) * (1 - houseEdge);
+  const roll = hashInt / maxHashInt;
 
-  return Math.floor(crashPoint * 100) / 100;
+  if (roll < 0.40) return parseFloat((1.00 + Math.random() * 0.50).toFixed(2));
+  if (roll < 0.65) return parseFloat((1.50 + Math.random() * 0.50).toFixed(2));
+  if (roll < 0.80) return parseFloat((2.00 + Math.random() * 1.00).toFixed(2));
+  if (roll < 0.90) return parseFloat((3.00 + Math.random() * 2.00).toFixed(2));
+  if (roll < 0.97) return parseFloat((5.00 + Math.random() * 5.00).toFixed(2));
+  return parseFloat((10.00 + Math.random() * 90.00).toFixed(2));
 };
 
-// Verify a round — called by players to confirm fairness
 const verifyRound = (serverSeed, publishedHash, claimedCrashPoint) => {
-  // Step 1 — verify seed matches published hash
   const computedHash = hashServerSeed(serverSeed);
   const seedIsValid = computedHash === publishedHash;
-
-  // Step 2 — recompute crash point from seed
   const computedCrashPoint = generateCrashPoint(serverSeed);
   const crashPointIsValid = computedCrashPoint === claimedCrashPoint;
 
@@ -54,13 +37,8 @@ const verifyRound = (serverSeed, publishedHash, claimedCrashPoint) => {
     crashPointIsValid,
     isFullyVerified: seedIsValid && crashPointIsValid,
     computedHash,
-    computedCrashPoint,
+    computedCrashPoint
   };
 };
 
-module.exports = {
-  generateServerSeed,
-  hashServerSeed,
-  generateCrashPoint,
-  verifyRound,
-};
+module.exports = { generateServerSeed, hashServerSeed, generateCrashPoint, verifyRound };
