@@ -7,7 +7,7 @@ const {
 } = require("./provably-fair");
 const { debit, credit } = require("../wallet/wallet.service");
 const { awardBonus } = require("./bonus.service");
-
+const { awardPhysicalPrize } = require("./prize.service");
 // Create a new game round — called before round starts
 const createGame = async () => {
   const serverSeed = generateServerSeed();
@@ -222,10 +222,31 @@ const cashOut = async (userId, betId, currentMultiplier) => {
       "payout",
       betId,
     );
+    // Physical prize trigger — rare event at 10x+ cashout
+    let physicalPrize = null;
+    if (currentMultiplier >= 10) {
+      // 15% chance of prize at 10x+, 30% at 20x+, 50% at 50x+
+      const prizeChance =
+        currentMultiplier >= 50 ? 0.5 : currentMultiplier >= 20 ? 0.3 : 0.15;
 
+      if (Math.random() < prizeChance) {
+        physicalPrize = await awardPhysicalPrize(
+          client,
+          userId,
+          betId,
+          bet.game_id,
+          "Crash",
+        );
+      }
+    }
     await client.query("COMMIT");
 
-    return { bet, payout, multiplier_cashout: currentMultiplier };
+    return {
+      bet,
+      payout,
+      multiplier_cashout: currentMultiplier,
+      physicalPrize,
+    };
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;

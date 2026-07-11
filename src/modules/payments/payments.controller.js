@@ -31,12 +31,19 @@ const initiatePayment = async (req, res) => {
       data: result.payment,
     });
   } catch (err) {
-    console.error("Initiate payment error:", err);
-    return res.status(500).json({
+  if (err.message === "Minimum deposit amount is $100") {
+    return res.status(400).json({
       status: "error",
-      message: "Could not initiate payment",
+      message: err.message,
     });
   }
+
+  console.error("Initiate payment error:", err);
+  return res.status(500).json({
+    status: "error",
+    message: "Could not initiate payment",
+  });
+}
 };
 
 const sendPaymentDetails = async (req, res) => {

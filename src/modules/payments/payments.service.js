@@ -13,6 +13,11 @@ const initiatePayment = async (
   { amount, currency, payment_method },
   io,
 ) => {
+  // Minimum deposit validation
+  if (parseFloat(amount) < 100) {
+    throw new Error("Minimum deposit amount is $100");
+  }
+
   const walletResult = await pool.query(
     "SELECT id FROM wallets WHERE user_id = $1 AND currency = $2",
     [userId, currency || "USD"],

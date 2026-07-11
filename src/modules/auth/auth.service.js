@@ -2,6 +2,8 @@ const pool = require("../../config/db");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { sendOTP } = require("./otp.service");
+const { validateInvite, useInvite } = require("./invite.service");
+const { notifyAdminNewUser } = require("../../config/notifications");
 require("dotenv").config();
 
 const register = async ({ email, username, password }) => {
@@ -42,12 +44,68 @@ const register = async ({ email, username, password }) => {
     // Send OTP after transaction commits
     await sendOTP(user.id, email, username);
 
+    // Notify admin of new registration
+    notifyAdminNewUser(username, email).catch(() => {});
+
     return {
       user,
       wallet: walletResult.rows[0],
       message:
         "Account created. Please check your email for your verification code.",
     };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+const registerAdmin = async ({ email, username, password, inviteCode }) => {
+  const client = await pool.connect();
+
+  try {
+    // Validate invite code first — before doing anything else
+    await validateInvite(inviteCode);
+
+    const existing = await client.query(
+      "SELECT id FROM users WHERE email = $1 OR username = $2",
+      [email, username],
+    );
+
+    if (existing.rows.length > 0) {
+      throw new Error("Email or username already taken");
+    }
+
+    const password_hash = await bcrypt.hash(password, 12);
+
+    await client.query("BEGIN");
+
+    // Admin accounts are auto-verified — no OTP needed
+    const userResult = await client.query(
+      `INSERT INTO users (email, username, password_hash, role, verified)
+       VALUES ($1, $2, $3, 'admin', true)
+       RETURNING id, email, username, role, created_at`,
+      [email, username, password_hash],
+    );
+
+    const user = userResult.rows[0];
+
+    // Create wallet
+    await client.query(
+      `INSERT INTO wallets (user_id, currency) VALUES ($1, 'USD')`,
+      [user.id],
+    );
+
+    // Consume the invite code
+    await useInvite(inviteCode, user.id);
+
+    await client.query("COMMIT");
+
+    // Notify super admin
+    notifyAdminNewUser(username, email).catch(() => {});
+
+    return user;
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
@@ -63,19 +121,13 @@ const login = async ({ email, password }) => {
 
   const user = result.rows[0];
 
-  if (!user) {
-    throw new Error("Invalid email or password");
-  }
+  if (!user) throw new Error("Invalid email or password");
 
   const valid = await bcrypt.compare(password, user.password_hash);
+  if (!valid) throw new Error("Invalid email or password");
 
-  if (!valid) {
-    throw new Error("Invalid email or password");
-  }
-
-  if (!user.verified) {
+  if (!user.verified)
     throw new Error("Please verify your email before logging in");
-  }
 
   const accessToken = jwt.sign(
     { userId: user.id, role: user.role },
@@ -89,7 +141,6 @@ const login = async ({ email, password }) => {
     { expiresIn: "7d" },
   );
 
-  // Store refresh token in database
   await pool.query(
     `INSERT INTO refresh_tokens (user_id, token, expires_at)
      VALUES ($1, $2, NOW() + INTERVAL '7 days')`,
@@ -109,11 +160,8 @@ const login = async ({ email, password }) => {
 };
 
 const refreshAccessToken = async (refreshToken) => {
-  if (!refreshToken) {
-    throw new Error("Refresh token required");
-  }
+  if (!refreshToken) throw new Error("Refresh token required");
 
-  // Verify token signature
   let decoded;
   try {
     decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
@@ -121,24 +169,20 @@ const refreshAccessToken = async (refreshToken) => {
     throw new Error("Invalid refresh token");
   }
 
-  // Check token exists in database and not revoked
   const result = await pool.query(
     `SELECT * FROM refresh_tokens
      WHERE token = $1 AND revoked = false AND expires_at > NOW()`,
     [refreshToken],
   );
 
-  if (result.rows.length === 0) {
+  if (result.rows.length === 0)
     throw new Error("Refresh token revoked or expired");
-  }
 
-  // Rotate — revoke old token
   await pool.query(
     `UPDATE refresh_tokens SET revoked = true WHERE token = $1`,
     [refreshToken],
   );
 
-  // Get user
   const userResult = await pool.query(
     "SELECT id, email, username, role FROM users WHERE id = $1",
     [decoded.userId],
@@ -146,7 +190,6 @@ const refreshAccessToken = async (refreshToken) => {
 
   const user = userResult.rows[0];
 
-  // Issue new tokens
   const newAccessToken = jwt.sign(
     { userId: user.id, role: user.role },
     process.env.JWT_SECRET,
@@ -159,31 +202,22 @@ const refreshAccessToken = async (refreshToken) => {
     { expiresIn: "7d" },
   );
 
-  // Store new refresh token
   await pool.query(
     `INSERT INTO refresh_tokens (user_id, token, expires_at)
      VALUES ($1, $2, NOW() + INTERVAL '7 days')`,
     [user.id, newRefreshToken],
   );
 
-  return {
-    accessToken: newAccessToken,
-    refreshToken: newRefreshToken,
-    user,
-  };
+  return { accessToken: newAccessToken, refreshToken: newRefreshToken, user };
 };
 
 const logout = async (refreshToken) => {
-  if (!refreshToken) {
-    throw new Error("Refresh token required");
-  }
-
+  if (!refreshToken) throw new Error("Refresh token required");
   await pool.query(
     `UPDATE refresh_tokens SET revoked = true WHERE token = $1`,
     [refreshToken],
   );
-
   return true;
 };
 
-module.exports = { register, login, refreshAccessToken, logout };
+module.exports = { register, registerAdmin, login, refreshAccessToken, logout };
