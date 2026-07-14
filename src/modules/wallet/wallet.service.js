@@ -127,6 +127,14 @@ const withdraw = async (userId, amount, currency) => {
       null,
     );
 
+    // Store bank details as a note in transactions if provided
+    if (bankDetails) {
+      await client.query(
+        `UPDATE transactions SET reference_id = $1 WHERE id = $2`,
+        [JSON.stringify(bankDetails), transaction.id],
+      );
+    }
+
     await client.query("COMMIT");
 
     return transaction;

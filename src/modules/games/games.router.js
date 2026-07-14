@@ -6,6 +6,7 @@ const spinService = require("./spin.service");
 const { awardBonus } = require("./bonus.service");
 const { getBonusHistory } = require("./bonus.service");
 const { getSpinHistory } = require("./spin.service");
+const pool = require("../../config/db");
 
 // Spin & Win
 router.post("/spin", authenticate, async (req, res) => {
@@ -102,5 +103,23 @@ router.post(
   authorizeAdmin,
   gamesController.endGame,
 );
+
+// Public prizes endpoint
+router.get("/prizes", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, name, description, prize_type, estimated_value, currency, image_url
+       FROM prizes
+       WHERE prize_type != 'cash'
+       ORDER BY estimated_value DESC`,
+    );
+    return res.status(200).json({ status: "success", data: result.rows });
+  } catch (err) {
+    console.error("Get prizes error:", err);
+    return res
+      .status(500)
+      .json({ status: "error", message: "Could not retrieve prizes" });
+  }
+});
 
 module.exports = router;

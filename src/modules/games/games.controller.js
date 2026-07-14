@@ -3,13 +3,11 @@ const gamesService = require("./games.service");
 const createGame = async (req, res) => {
   try {
     const game = await gamesService.createGame();
-    return res
-      .status(201)
-      .json({
-        status: "success",
-        message: "New game round created",
-        data: game,
-      });
+    return res.status(201).json({
+      status: "success",
+      message: "New game round created",
+      data: game,
+    });
   } catch (err) {
     console.error("Create game error:", err);
     return res
@@ -51,13 +49,11 @@ const endGame = async (req, res) => {
       server_seed: serverSeed,
       seed_hash: game.seed_hash,
     });
-    return res
-      .status(200)
-      .json({
-        status: "success",
-        message: `Game crashed at ${game.crash_point}x`,
-        data: game,
-      });
+    return res.status(200).json({
+      status: "success",
+      message: `Game crashed at ${game.crash_point}x`,
+      data: game,
+    });
   } catch (err) {
     console.error("End game error:", err);
     return res
@@ -80,13 +76,11 @@ const placeBet = async (req, res) => {
       amount,
       currency || "USD",
     );
-    return res
-      .status(201)
-      .json({
-        status: "success",
-        message: "Bet placed successfully",
-        data: bet,
-      });
+    return res.status(201).json({
+      status: "success",
+      message: "Bet placed successfully",
+      data: bet,
+    });
   } catch (err) {
     if (err.message === "Insufficient balance")
       return res.status(400).json({ status: "error", message: err.message });
@@ -149,12 +143,10 @@ const verifyGame = async (req, res) => {
     const { gameId } = req.params;
     const { serverSeed } = req.body;
     if (!serverSeed)
-      return res
-        .status(400)
-        .json({
-          status: "error",
-          message: "Server seed is required for verification",
-        });
+      return res.status(400).json({
+        status: "error",
+        message: "Server seed is required for verification",
+      });
     const result = await gamesService.verifyGame(gameId, serverSeed);
     return res.status(200).json({ status: "success", data: result });
   } catch (err) {

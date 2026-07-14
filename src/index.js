@@ -16,6 +16,8 @@ const paymentsRouter = require("./modules/payments/payments.router");
 const app = express();
 const server = http.createServer(app);
 
+const supportRouter = require("./modules/support/support.router");
+
 // Socket.io setup
 const io = new Server(server, {
   cors: {
@@ -31,6 +33,7 @@ app.use(helmet());
 app.use(cors());
 app.use(express.json());
 app.use("/api/games", gamesRouter);
+app.use("/api/support", supportRouter);
 
 // Health check
 app.get("/health", async (req, res) => {
