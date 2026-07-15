@@ -97,28 +97,39 @@ const cashOut = async (req, res) => {
   try {
     const { betId } = req.params;
     const { currentMultiplier } = req.body;
-    if (!currentMultiplier || currentMultiplier < 1)
-      return res
-        .status(400)
-        .json({ status: "error", message: "Valid multiplier is required" });
+    const io = req.app.get("io");
+
     const result = await gamesService.cashOut(
       req.user.userId,
       betId,
       currentMultiplier,
     );
+
+    // Fire jackpot socket if physical prize won
+    if (result.physicalPrize) {
+      io.to("admins").emit("jackpot_won", {
+        username: req.user.userId,
+        prize: result.physicalPrize.name,
+        value: result.physicalPrize.estimated_value,
+        game: "Crash",
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     return res.status(200).json({
       status: "success",
       message: result.physicalPrize
-        ? `🎉 Cashed out at ${currentMultiplier}x — $${result.payout} + Physical Prize!`
-        : `🎉 Cashed out at ${currentMultiplier}x — payout: $${result.payout}`,
+        ? `🏆 JACKPOT! You won a ${result.physicalPrize.name}!`
+        : `🎉 Cashed out at ${currentMultiplier}x — $${result.payout}`,
       data: result,
     });
   } catch (err) {
     if (
       err.message === "Bet already settled" ||
       err.message === "Game already crashed"
-    )
+    ) {
       return res.status(400).json({ status: "error", message: err.message });
+    }
     console.error("Cash out error:", err);
     return res
       .status(500)

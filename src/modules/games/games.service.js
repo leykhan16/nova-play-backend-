@@ -167,6 +167,17 @@ const cashOut = async (userId, betId, currentMultiplier) => {
   const client = await pool.connect();
 
   try {
+    if (physicalPrize) {
+      // Socket notification to all admins
+      // We need io here — pass it through or emit from controller
+      // Store in result and handle in controller
+    }
+    return {
+      bet,
+      payout,
+      multiplier_cashout: currentMultiplier,
+      physicalPrize,
+    };
     await client.query("BEGIN");
 
     // Lock the bet row

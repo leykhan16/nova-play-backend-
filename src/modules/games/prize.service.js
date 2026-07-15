@@ -1,7 +1,36 @@
 const pool = require("../../config/db");
 const { credit } = require("../wallet/wallet.service");
 const { notifyAdminBigWin } = require("../../config/notifications");
+const { notifyAdminJackpot } = require("../../config/notifications");
 
+const awardPhysicalPrize = async (client, userId, betId, gameId, source) => {
+  const prize = await getRandomPrize(client);
+
+  if (prize?.id && betId) {
+    await client.query(
+      `INSERT INTO bet_prizes (bet_id, prize_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [betId, prize.id],
+    );
+  }
+
+  const userResult = await pool.query(
+    "SELECT username, email FROM users WHERE id = $1",
+    [userId],
+  );
+  const user = userResult.rows[0];
+
+  // Notify admin via email
+  notifyAdminJackpot(
+    user?.username,
+    userId,
+    prize?.name || "Physical Prize",
+    prize?.estimated_value || 0,
+    source,
+    gameId,
+  ).catch(() => {});
+
+  return prize;
+};
 // Physical prizes list — synced with frontend
 const PHYSICAL_PRIZES = [
   { name: "Lamborghini Urus", category: "Luxury Car", estimated_value: 250000 },

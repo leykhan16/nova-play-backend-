@@ -47,6 +47,18 @@ router.post("/", async (req, res) => {
 
     const ticket = result.rows[0];
 
+    // Notify admins via socket
+    if (global._io) {
+      global._io.to("admins").emit("new_support_ticket", {
+        id: ticket.id.slice(0, 8).toUpperCase(),
+        name,
+        email,
+        category,
+        subject,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     // Email admin
     await transporter
       .sendMail({

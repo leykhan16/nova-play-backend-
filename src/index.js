@@ -26,6 +26,8 @@ const io = new Server(server, {
   },
 });
 
+global._io = io;
+
 // Make io accessible in route handlers
 app.set("io", io);
 
