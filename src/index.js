@@ -17,6 +17,7 @@ const app = express();
 const server = http.createServer(app);
 
 const supportRouter = require("./modules/support/support.router");
+app.use("/api/support", supportRouter);
 
 // Socket.io setup
 const io = new Server(server, {

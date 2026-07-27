@@ -1,225 +1,218 @@
-const pool = require("../../config/db");
-const { generateServerSeed, hashServerSeed } = require("./provably-fair");
-const { debit, credit } = require("../wallet/wallet.service");
-const { awardBonus } = require("./bonus.service");
-const { notifyAdminBigWin } = require("../../config/notifications");
-const crypto = require("crypto");
-const {
-  notifyAdminBigWin,
-  notifyAdminJackpot,
-} = require("../../config/notifications");
+const pool = require('../../config/db');
+const { generateServerSeed, hashServerSeed } = require('./provably-fair');
+const { debit, credit } = require('../wallet/wallet.service');
+const { awardBonus } = require('./bonus.service');
+const { notifyAdminBigWin } = require('../../config/notifications');
+const crypto = require('crypto');
 
+// ── OUTCOME DERIVATION ────────────────────────────────────────────────────────
 // Roll 0-999:
-// 0-599  → loss         (60%)
-// 600-699 → prize       (10%)  ← prize higher than cash wins
-// 700-799 → $1,000      (10%)
-// 800-869 → $10,000     (7%)
-// 870-929 → $50,000     (6%)
-// 930-999 → bonus spin  (7%) → re-roll once for another prize
+// 0-599  = loss   (60%)
+// 600-699 = prize (10%)
+// 700-799 = $1K   (10%)
+// 800-869 = $10K  (7%)
+// 870-999 = $50K  (13%)
 const deriveOutcome = (serverSeed) => {
-  const hash = crypto.createHash("sha256").update(serverSeed).digest("hex");
+  const hash = crypto.createHash('sha256').update(serverSeed).digest('hex');
   const a = parseInt(hash.slice(0, 2), 16);
   const b = parseInt(hash.slice(2, 4), 16);
   const c = parseInt(hash.slice(4, 6), 16);
   const roll = (a * 65536 + b * 256 + c) % 1000;
 
-  if (roll < 600) return { tier: "loss", payout: 0, roll };
-  if (roll < 700) return { tier: "prize", payout: 0, roll };
-  if (roll < 800) return { tier: "1000", payout: 1000, roll };
-  if (roll < 870) return { tier: "10000", payout: 10000, roll };
-
-  // 13% chance
-  return { tier: "50000", payout: 50000, roll };
+  if (roll < 600) return { tier: 'loss',  payout: 0,     roll };
+  if (roll < 700) return { tier: 'prize', payout: 0,     roll };
+  if (roll < 800) return { tier: '1000',  payout: 1000,  roll };
+  if (roll < 870) return { tier: '10000', payout: 10000, roll };
+  return              { tier: '50000', payout: 50000, roll };
 };
 
+// ── FETCH PHYSICAL PRIZE FROM DB ─────────────────────────────────────────────
 const getRandomPrize = async (client) => {
-  try {
-    const result = await client.query(
-      `SELECT * FROM prizes WHERE prize_type != 'cash' ORDER BY RANDOM() LIMIT 1`,
-    );
-    if (result.rows.length > 0) return result.rows[0];
-  } catch {}
-  return null;
+  const result = await client.query(
+    `SELECT id, name, description, prize_type, estimated_value, image_url
+     FROM prizes
+     WHERE prize_type != 'cash'
+     ORDER BY RANDOM()
+     LIMIT 1`
+  );
+  return result.rows[0] || null;
 };
 
+// ── MAIN SPIN FUNCTION ────────────────────────────────────────────────────────
 const spin = async (userId, betAmount, currency) => {
   const bet = parseFloat(betAmount);
-  if (isNaN(bet) || bet <= 0) throw new Error("Invalid bet amount");
-  if (bet < 100) throw new Error("Minimum spin amount is $100");
+  if (isNaN(bet) || bet <= 0) throw new Error('Invalid bet amount');
+  if (bet < 100) throw new Error('Minimum spin amount is $100');
 
   const client = await pool.connect();
 
   try {
-    await client.query("BEGIN");
+    await client.query('BEGIN');
 
+    // 1. Get wallet
     const walletRes = await client.query(
       `SELECT id FROM wallets WHERE user_id = $1 AND currency = $2`,
-      [userId, currency],
+      [userId, currency]
     );
-    if (walletRes.rows.length === 0) throw new Error("Wallet not found");
+    if (walletRes.rows.length === 0) throw new Error('Wallet not found');
     const walletId = walletRes.rows[0].id;
 
+    // 2. Generate provably fair seed
     const serverSeed = generateServerSeed();
-    const seedHash = hashServerSeed(serverSeed);
+    const seedHash   = hashServerSeed(serverSeed);
 
+    // 3. Create game record
     const gameRes = await client.query(
       `INSERT INTO games (seed_hash, status, started_at, ended_at)
        VALUES ($1, 'crashed', NOW(), NOW()) RETURNING id`,
-      [seedHash],
+      [seedHash]
     );
     const gameId = gameRes.rows[0].id;
 
+    // 4. Create bet record
     const betRes = await client.query(
       `INSERT INTO bets (user_id, game_id, amount, currency, outcome)
        VALUES ($1, $2, $3, $4, 'pending') RETURNING *`,
-      [userId, gameId, bet, currency],
+      [userId, gameId, bet, currency]
     );
     const betRecord = betRes.rows[0];
 
-    await debit(client, walletId, bet, currency, "bet", betRecord.id);
+    // 5. Debit wallet
+    await debit(client, walletId, bet, currency, 'bet', betRecord.id);
 
+    // 6. Derive outcome
     const outcome = deriveOutcome(serverSeed);
 
-    // ── LOSS ─────────────────────────────────────────────────────────────────
-    if (outcome.tier === "loss") {
+    // ── LOSS ──────────────────────────────────────────────────────────────────
+    if (outcome.tier === 'loss') {
       await client.query(
         `INSERT INTO spin_results
            (user_id, game_id, bet_amount, currency, prize_tier, payout, seed_hash, status)
          VALUES ($1,$2,$3,$4,'loss',0,$5,'completed')`,
-        [userId, gameId, bet, currency, seedHash],
+        [userId, gameId, bet, currency, seedHash]
       );
       await client.query(
         `UPDATE bets SET outcome='loss', payout=0 WHERE id=$1`,
-        [betRecord.id],
+        [betRecord.id]
       );
-      await client.query(`UPDATE games SET crash_point=0 WHERE id=$1`, [
-        gameId,
-      ]);
+      await client.query(
+        `UPDATE games SET crash_point=0 WHERE id=$1`,
+        [gameId]
+      );
 
-      const bonus = await awardBonus(
-        client,
-        userId,
-        betRecord.id,
-        bet,
-        currency,
-        "loss",
-      );
-      await client.query("COMMIT");
+      const bonus = await awardBonus(client, userId, betRecord.id, bet, currency, 'loss');
+      await client.query('COMMIT');
 
       return {
-        prize_tier: "loss",
-        payout: 0,
-        prize: null,
+        prize_tier:    'loss',
+        payout:        0,
+        prize:         null,
         bonus_awarded: bonus.amount,
-        server_seed: serverSeed,
-        seed_hash: seedHash,
-        roll: outcome.roll,
-        spin: { bet_amount: bet, currency, prize_tier: "loss", payout: 0 },
-        message: `💀 House wins! Consolation: $${parseFloat(bonus.amount).toFixed(2)}`,
+        server_seed:   serverSeed,
+        seed_hash:     seedHash,
+        roll:          outcome.roll,
+        spin:          { bet_amount: bet, currency, prize_tier: 'loss', payout: 0 },
+        message:       `💀 House wins! Consolation: $${parseFloat(bonus.amount).toFixed(2)}`
       };
     }
 
-    // ── WIN ───────────────────────────────────────────────────────────────────
-    let prize = null;
-    let payout = outcome.payout;
+    // ── PHYSICAL PRIZE ────────────────────────────────────────────────────────
+    let prize   = null;
+    let payout  = outcome.payout;
     let prizeId = null;
 
-    // Record spin result
+    if (outcome.tier === 'prize') {
+      // THIS is the missing line — fetch the prize inside the transaction
+      prize = await getRandomPrize(client);
+
+      if (prize) {
+        prizeId = prize.id;
+        payout  = parseFloat(prize.estimated_value) || 0;
+
+        // Link bet to prize
+        await client.query(
+          `INSERT INTO bet_prizes (bet_id, prize_id) VALUES ($1,$2)`,
+          [betRecord.id, prize.id]
+        );
+      } else {
+        // No prizes in DB — fallback to $1,000 cash
+        outcome.tier = '1000';
+        payout       = 1000;
+      }
+    }
+
+    // 7. Record spin result
+    const walletPayout = outcome.tier === 'prize' ? 0 : payout;
+
     const spinRes = await client.query(
       `INSERT INTO spin_results
-     (user_id, game_id, bet_amount, currency, prize_tier, prize_id, payout, seed_hash, status)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'completed') RETURNING *`,
-      [
-        userId,
-        gameId,
-        bet,
-        currency,
-        outcome.tier,
-        prizeId,
-        outcome.tier === "prize" ? 0 : payout, // physical prizes don't add to wallet
-        seedHash,
-      ],
+         (user_id, game_id, bet_amount, currency, prize_tier, prize_id, payout, seed_hash, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'completed') RETURNING *`,
+      [userId, gameId, bet, currency, outcome.tier, prizeId, walletPayout, seedHash]
     );
 
-    // Update bet
-    await client.query(`UPDATE bets SET outcome='win', payout=$1 WHERE id=$2`, [
-      outcome.tier === "prize" ? 0 : payout,
-      betRecord.id,
-    ]);
-
-    // Only credit wallet for CASH prizes
-    if (outcome.tier !== "prize") {
-      await credit(client, walletId, payout, currency, "payout", betRecord.id);
-    }
-
-    // Update game multiplier
-    const multiplier = bet > 0 && outcome.tier !== "prize" ? payout / bet : 1;
-    await client.query(`UPDATE games SET crash_point=$1 WHERE id=$2`, [
-      multiplier,
-      gameId,
-    ]);
-
-    // Award winner bonus
-    const bonus = await awardBonus(
-      client,
-      userId,
-      betRecord.id,
-      bet,
-      currency,
-      "win",
+    // 8. Update bet
+    await client.query(
+      `UPDATE bets SET outcome='win', payout=$1 WHERE id=$2`,
+      [walletPayout, betRecord.id]
     );
-    await client.query("COMMIT");
 
-    // After COMMIT — notify admin of jackpot
-    if (outcome.tier === "prize" && prize) {
-      const userRes = await pool.query(
-        "SELECT username, email FROM users WHERE id=$1",
-        [userId],
-      );
-      const user = userRes.rows[0];
-
-      // Email notification
-      notifyAdminJackpot(
-        user?.username,
-        userId,
-        prize.name,
-        prize.estimated_value,
-        "Spin & Win",
-        gameId,
-      ).catch(() => {});
+    // 9. Credit wallet for CASH prizes only
+    if (outcome.tier !== 'prize') {
+      await credit(client, walletId, payout, currency, 'payout', betRecord.id);
     }
 
-    if (payout >= 10000) {
-      const userRes = await pool.query(
-        "SELECT username FROM users WHERE id=$1",
-        [userId],
-      );
-      notifyAdminBigWin(userRes.rows[0]?.username, payout, "Spin & Win").catch(
-        () => {},
-      );
+    // 10. Update game multiplier
+    const multiplier = bet > 0 && outcome.tier !== 'prize' ? payout / bet : 1;
+    await client.query(
+      `UPDATE games SET crash_point=$1 WHERE id=$2`,
+      [multiplier, gameId]
+    );
+
+    // 11. Award winner bonus (10% of bet)
+    const bonus = await awardBonus(client, userId, betRecord.id, bet, currency, 'win');
+
+    await client.query('COMMIT');
+
+    // 12. Post-commit notifications
+    if (payout >= 10000 && outcome.tier !== 'prize') {
+      const userRes = await pool.query('SELECT username FROM users WHERE id=$1', [userId]);
+      notifyAdminBigWin(userRes.rows[0]?.username, payout, 'Spin & Win').catch(() => {});
     }
 
+    const message = outcome.tier === 'prize'
+      ? `🎉 You won a ${prize?.name || 'Physical Prize'}!`
+      : `🎉 You won $${payout.toLocaleString()}!`;
+
+    // 13. Return single source of truth
     return {
-      prize_tier: outcome.tier,
-      payout,
-      prize,
+      prize_tier:    outcome.tier,
+      payout:        walletPayout,
+      prize:         prize ? {
+        id:              prize.id,
+        name:            prize.name,
+        description:     prize.description,
+        prize_type:      prize.prize_type,
+        estimated_value: prize.estimated_value,
+        image_url:       prize.image_url
+      } : null,
       bonus_awarded: bonus.amount,
-      server_seed: serverSeed,
-      seed_hash: seedHash,
-      roll: outcome.roll,
-      spin: spinRes.rows[0],
-      message: prize
-        ? `🎉 You won a ${prize.name}!`
-        : `🎉 You won $${payout.toLocaleString()}!`,
+      server_seed:   serverSeed,
+      seed_hash:     seedHash,
+      roll:          outcome.roll,
+      spin:          spinRes.rows[0],
+      message
     };
+
   } catch (err) {
-    await client.query("ROLLBACK");
+    await client.query('ROLLBACK');
     throw err;
   } finally {
     client.release();
   }
 };
 
+// ── HISTORY ───────────────────────────────────────────────────────────────────
 const getSpinHistory = async (userId) => {
   const result = await pool.query(
     `SELECT sr.*, p.name AS prize_name, p.image_url
@@ -227,7 +220,7 @@ const getSpinHistory = async (userId) => {
      LEFT JOIN prizes p ON sr.prize_id = p.id
      WHERE sr.user_id = $1
      ORDER BY sr.created_at DESC LIMIT 20`,
-    [userId],
+    [userId]
   );
   return result.rows;
 };

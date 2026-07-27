@@ -1,6 +1,5 @@
 const pool = require("../../config/db");
-const { credit } = require("../wallet/wallet.service");
-const { notifyAdminBigWin } = require("../../config/notifications");
+
 const { notifyAdminJackpot } = require("../../config/notifications");
 
 const awardPhysicalPrize = async (client, userId, betId, gameId, source) => {
@@ -89,33 +88,5 @@ const getRandomPrize = async (client) => {
 };
 
 // Award a physical prize to a user
-const awardPhysicalPrize = async (client, userId, betId, gameId, source) => {
-  const prize = await getRandomPrize(client);
-
-  // Record in bet_prizes if prize has an id
-  if (prize.id && betId) {
-    await client.query(
-      `INSERT INTO bet_prizes (bet_id, prize_id) VALUES ($1, $2)
-       ON CONFLICT DO NOTHING`,
-      [betId, prize.id],
-    );
-  }
-
-  // Get user info for notification
-  const userResult = await pool.query(
-    "SELECT username, email FROM users WHERE id = $1",
-    [userId],
-  );
-  const user = userResult.rows[0];
-
-  // Notify admin
-  notifyAdminBigWin(
-    user?.username,
-    prize.estimated_value || prize.estimated_value,
-    `${source} — Physical Prize`,
-  ).catch(() => {});
-
-  return prize;
-};
 
 module.exports = { getRandomPrize, awardPhysicalPrize, PHYSICAL_PRIZES };
