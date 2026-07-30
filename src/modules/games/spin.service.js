@@ -13,17 +13,22 @@ const crypto = require('crypto');
 // 800-869 = $10K  (7%)
 // 870-999 = $50K  (13%)
 const deriveOutcome = (serverSeed) => {
-  const hash = crypto.createHash('sha256').update(serverSeed).digest('hex');
-  const a = parseInt(hash.slice(0, 2), 16);
-  const b = parseInt(hash.slice(2, 4), 16);
-  const c = parseInt(hash.slice(4, 6), 16);
-  const roll = (a * 65536 + b * 256 + c) % 1000;
+  const hash = crypto.createHash('sha256').update(serverSeed).digest('hex')
+  const a = parseInt(hash.slice(0, 2), 16)
+  const b = parseInt(hash.slice(2, 4), 16)
+  const c = parseInt(hash.slice(4, 6), 16)
+  const roll = (a * 65536 + b * 256 + c) % 1000
 
-  if (roll < 600) return { tier: 'loss',  payout: 0,     roll };
-  if (roll < 700) return { tier: 'prize', payout: 0,     roll };
-  if (roll < 800) return { tier: '1000',  payout: 1000,  roll };
-  if (roll < 870) return { tier: '10000', payout: 10000, roll };
-  return              { tier: '50000', payout: 50000, roll };
+  // 0-699  = loss   (70%)
+  // 700-799 = prize  (10%)
+  // 800-879 = $1K   (8%)
+  // 880-939 = $5K   (6%)
+  // 940-999 = $10K  (6%)
+  if (roll < 700) return { tier: 'loss',  payout: 0,     roll }
+  if (roll < 800) return { tier: 'prize', payout: 0,     roll }
+  if (roll < 880) return { tier: '1000',  payout: 1000,  roll }
+  if (roll < 940) return { tier: '5000',  payout: 5000,  roll }
+  return              { tier: '10000', payout: 10000, roll }
 };
 
 // ── FETCH PHYSICAL PRIZE FROM DB ─────────────────────────────────────────────
