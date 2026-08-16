@@ -22,7 +22,13 @@ const app    = express()
 const server = http.createServer(app)
 
 // ── Socket.io ────────────────────────────────────────────────────────────────
-const io = new Server(server, { cors: { origin: '*', methods: ['GET','POST'] } })
+const io = new Server(server, {
+  cors: {
+    origin: ['https://novaplay.vercel.app', 'http://localhost:5173', 'http://localhost:5174'],
+    methods: ['GET','POST'],
+    credentials: true
+  }
+})
 app.set('io', io)
 global._io = io
 
@@ -45,7 +51,16 @@ app.use(helmet({
 
 app.use(apiLimiter)
 app.use(sanitizeBody)
-app.use(cors())
+app.use(cors({
+  origin: [
+    'https://novaplay.vercel.app',
+    'http://localhost:5173',
+    'http://localhost:5174'
+  ],
+  credentials: true,
+  methods: ['GET','POST','PUT','DELETE','OPTIONS'],
+  allowedHeaders: ['Content-Type','Authorization']
+}))
 
 // ── Body parser MUST come before routes ──────────────────────────────────────
 app.use(express.json())
