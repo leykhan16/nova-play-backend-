@@ -1,90 +1,111 @@
-const express = require("express");
-const cors = require("cors");
-const helmet = require("helmet");
-const http = require("http");
-const { Server } = require("socket.io");
-require("dotenv").config();
+const express    = require('express')
+const cors       = require('cors')
+const helmet     = require('helmet')
+const http       = require('http')
+const { Server } = require('socket.io')
+require('dotenv').config()
 
-const pool = require("./config/db");
-const authRouter = require("./modules/auth/auth.router");
+const pool          = require('./config/db')
+const authRouter    = require('./modules/auth/auth.router')
+const gamesRouter   = require('./modules/games/games.router')
+const walletRouter  = require('./modules/wallet/wallet.router')
+const paymentsRouter= require('./modules/payments/payments.router')
+const supportRouter = require('./modules/support/support.router')
 
-const gamesRouter = require("./modules/games/games.router");
+const {
+  apiLimiter, authLimiter, otpLimiter
+} = require('./middleware/security/rateLimiter')
+const { sanitizeBody } = require('./middleware/security/activityMonitor')
+const { authenticate } = require('./middleware/auth')
 
-const walletRouter = require("./modules/wallet/wallet.router");
-const paymentsRouter = require("./modules/payments/payments.router");
+const app    = express()
+const server = http.createServer(app)
 
-const app = express();
-const server = http.createServer(app);
+// ── Socket.io ────────────────────────────────────────────────────────────────
+const io = new Server(server, { cors: { origin: '*', methods: ['GET','POST'] } })
+app.set('io', io)
+global._io = io
 
-const supportRouter = require("./modules/support/support.router");
-app.use("/api/support", supportRouter);
-
-// Socket.io setup
-const io = new Server(server, {
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST"],
+// ── Security middleware ───────────────────────────────────────────────────────
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc:  ["'self'", "'unsafe-inline'", 'https://js.stripe.com'],
+      styleSrc:   ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      imgSrc:     ["'self'", 'data:', 'https://images.unsplash.com', 'https://res.cloudinary.com'],
+      connectSrc: ["'self'", 'https://api.stripe.com'],
+      fontSrc:    ["'self'", 'https://fonts.gstatic.com'],
+      frameSrc:   ["'self'", 'https://js.stripe.com'],
+      objectSrc:  ["'none'"],
+    },
   },
-});
+  crossOriginEmbedderPolicy: false,
+}))
 
-global._io = io;
+app.use(apiLimiter)
+app.use(sanitizeBody)
+app.use(cors())
 
-// Make io accessible in route handlers
-app.set("io", io);
+// ── Body parser MUST come before routes ──────────────────────────────────────
+app.use(express.json())
+app.use(express.urlencoded({ extended: true }))
 
-app.use(helmet());
-app.use(cors());
-app.use(express.json());
-app.use("/api/games", gamesRouter);
-app.use("/api/support", supportRouter);
+// ── Auth rate limiting ────────────────────────────────────────────────────────
+app.use('/api/auth/login',      authLimiter)
+app.use('/api/auth/register',   authLimiter)
+app.use('/api/auth/verify-otp', otpLimiter)
+app.use('/api/auth/resend-otp', otpLimiter)
 
-// Health check
-app.get("/health", async (req, res) => {
+// ── Health check ──────────────────────────────────────────────────────────────
+app.get('/health', async (req, res) => {
   try {
-    await pool.query("SELECT NOW()");
-    res.json({
-      status: "ok",
-      message: "Nova Play API is running",
-      timestamp: new Date().toISOString(),
-    });
+    await pool.query('SELECT NOW()')
+    res.json({ status: 'ok', message: 'Nova Play API is running', timestamp: new Date().toISOString() })
   } catch (err) {
-    res
-      .status(500)
-      .json({ status: "error", message: "Database connection failed" });
+    res.status(500).json({ status: 'error', message: 'Database connection failed' })
   }
-});
+})
 
-// Routes
-const { authenticate } = require("./middleware/auth");
-app.get("/api/protected", authenticate, (req, res) => {
-  res.json({
-    status: "success",
-    message: `Welcome ${req.user.userId}, your role is ${req.user.role}`,
-  });
-});
+// ── Protected test route ──────────────────────────────────────────────────────
+app.get('/api/protected', authenticate, (req, res) => {
+  res.json({ status: 'success', message: `Welcome ${req.user.userId}, role: ${req.user.role}` })
+})
 
-app.use("/api/auth", authRouter);
-app.use("/api/wallet", walletRouter);
-app.use("/api/payments", paymentsRouter);
+// ── API Routes ────────────────────────────────────────────────────────────────
+app.use('/api/auth',     authRouter)
+app.use('/api/wallet',   walletRouter)
+app.use('/api/payments', paymentsRouter)
+app.use('/api/games',    gamesRouter)
+app.use('/api/support',  supportRouter)
 
-// Socket.io connection handler
-io.on("connection", (socket) => {
-  console.log(`🔌 Client connected: ${socket.id}`);
+// ── Socket.io handlers ────────────────────────────────────────────────────────
+io.on('connection', (socket) => {
+  console.log(`🔌 Client connected: ${socket.id}`)
 
-  // Admins join a dedicated room to receive payment notifications
-  socket.on("join_admin_room", (data) => {
-    if (data.role === "admin" || data.role === "super_admin") {
-      socket.join("admins");
-      console.log(`👮 Admin joined notification room: ${socket.id}`);
+  // User joins their personal room for targeted notifications
+  socket.on('join_user_room', (data) => {
+    if (data.userId) {
+      socket.join(`user_${data.userId}`)
+      console.log(`👤 User ${data.userId} joined personal room`)
     }
-  });
+  })
 
-  socket.on("disconnect", () => {
-    console.log(`🔌 Client disconnected: ${socket.id}`);
-  });
-});
+  // Admins join admin room
+  socket.on('join_admin_room', (data) => {
+    if (['admin','super_admin'].includes(data.role)) {
+      socket.join('admins')
+      console.log(`👮 Admin joined notification room: ${socket.id}`)
+    }
+  })
 
-const PORT = process.env.PORT || 5000;
+  socket.on('disconnect', () => {
+    console.log(`🔌 Client disconnected: ${socket.id}`)
+  })
+})
+
+// ── Start server ──────────────────────────────────────────────────────────────
+const PORT = process.env.PORT || 5000
 server.listen(PORT, () => {
-  console.log(`🎰 Nova Play server running on port ${PORT}`);
-});
+  console.log(`🎰 Nova Play server running on port ${PORT}`)
+})

@@ -5,6 +5,10 @@ const { sendOTP } = require("./otp.service");
 const { validateInvite, useInvite } = require("./invite.service");
 const { notifyAdminNewUser } = require("../../config/notifications");
 require("dotenv").config();
+const {
+  recordFailedLogin,
+  clearFailedLogins,
+} = require("../../middleware/security/activityMonitor");
 
 const register = async ({ email, username, password }) => {
   const client = await pool.connect();
@@ -128,6 +132,8 @@ const login = async ({ email, password }) => {
 
   if (!user.verified)
     throw new Error("Please verify your email before logging in");
+
+  clearFailedLogins(email); // Reset on success
 
   const accessToken = jwt.sign(
     { userId: user.id, role: user.role },

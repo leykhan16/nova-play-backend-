@@ -4,6 +4,9 @@ const authController = require("./auth.controller");
 const { authenticate, authorizeSuperAdmin } = require("../../middleware/auth");
 const { generateInvite, getInvites } = require("./invite.service");
 const { validateInvite } = require("./invite.service");
+const {
+  checkAccountLockout,
+} = require("../../middleware/security/activityMonitor");
 const pool = require("../../config/db");
 
 // ─── PUBLIC ROUTES ────────────────────────────────────────────────────────────
@@ -58,7 +61,7 @@ router.post("/register-admin", async (req, res) => {
 });
 
 // Login
-router.post("/login", authController.login);
+router.post("/login", checkAccountLockout, authController.login);
 
 // Refresh token
 router.post("/refresh", authController.refresh);

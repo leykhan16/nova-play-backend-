@@ -3,9 +3,21 @@ const router = express.Router();
 const walletController = require("./wallet.controller");
 const { authenticate } = require("../../middleware/auth");
 const { withdraw } = require("./wallet.service");
+const {
+  withdrawLimiter,
+  paymentLimiter,
+} = require("../../middleware/security/rateLimiter");
+const paymentsController = require("../payments/payments.controller");
 
 router.get("/", authenticate, walletController.getWallet);
 router.get("/transactions", authenticate, walletController.getTransactions);
+
+router.post(
+  "/initiate",
+  authenticate,
+  paymentLimiter,
+  paymentsController.initiatePayment,
+);
 
 router.post("/withdraw", authenticate, async (req, res) => {
   try {

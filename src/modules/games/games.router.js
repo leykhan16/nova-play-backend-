@@ -7,6 +7,10 @@ const { awardBonus } = require("./bonus.service");
 const { getBonusHistory } = require("./bonus.service");
 const { getSpinHistory } = require("./spin.service");
 const pool = require("../../config/db");
+const { spinLimiter } = require("../../middleware/security/rateLimiter");
+const {
+  detectSuspiciousActivity,
+} = require("../../middleware/security/activityMonitor");
 
 // Spin & Win
 router.post("/spin", authenticate, async (req, res) => {
@@ -19,6 +23,9 @@ router.post("/spin", authenticate, async (req, res) => {
         message: "Valid bet amount is required",
       });
     }
+
+    // Check for suspicious activity
+    await detectSuspiciousActivity(req.user.userId, betAmount, "spin");
 
     const result = await spinService.spin(
       req.user.userId,
