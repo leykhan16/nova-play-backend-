@@ -1,6 +1,5 @@
 const pool = require('../../config/db')
 const { sendOTPEmail } = require('../../config/mailer')
-const crypto = require('crypto')
 
 const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString()
 
@@ -18,12 +17,12 @@ const sendOTP = async (userId, email, username) => {
     [userId, otp, expiresAt]
   )
 
-  // Non-blocking — email failure won't break registration
-  sendOTPEmail(email, username, otp).catch(err => {
-    console.error('OTP email failed (non-fatal):', err.message)
-  })
+  // Non-blocking — never crashes registration
+  sendOTPEmail(email, username, otp).catch(err =>
+    console.error('OTP email failed:', err.message)
+  )
 
-  return { success: true, otp }
+  return true
 }
 
 const verifyOTP = async (userId, otp) => {
