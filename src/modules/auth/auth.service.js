@@ -29,7 +29,7 @@ const register = async ({ email, username, password }) => {
 
     const userResult = await client.query(
       `INSERT INTO users (email, username, password_hash, role, verified)
-       VALUES ($1, $2, $3, 'user', false)
+       VALUES ($1, $2, $3, 'user', ${process.env.NODE_ENV === 'production' ? 'true' : 'false'})
        RETURNING id, email, username, role, verified, created_at`,
       [email, username, password_hash],
     );
@@ -45,8 +45,10 @@ const register = async ({ email, username, password }) => {
 
     await client.query("COMMIT");
 
-    // Send OTP after transaction commits
-    await sendOTP(user.id, email, username);
+    // Send OTP only in development (SMTP blocked on Render free tier)
+    if (process.env.NODE_ENV !== 'production') {
+      await sendOTP(user.id, email, username)
+    }
 
     // Notify admin of new registration
     notifyAdminNewUser(username, email).catch(() => {});
@@ -55,7 +57,9 @@ const register = async ({ email, username, password }) => {
       user,
       wallet: walletResult.rows[0],
       message:
-        "Account created. Please check your email for your verification code.",
+        process.env.NODE_ENV === 'production'
+        ? "Account created successfully! You can now log in."
+        : "Account created. Please check your email for your verification code.",
     };
   } catch (err) {
     await client.query("ROLLBACK");
@@ -130,7 +134,7 @@ const login = async ({ email, password }) => {
   const valid = await bcrypt.compare(password, user.password_hash);
   if (!valid) throw new Error("Invalid email or password");
 
-  if (!user.verified)
+  if (!user.verified && process.env.NODE_ENV !== 'production')
     throw new Error("Please verify your email before logging in");
 
   clearFailedLogins(email); // Reset on success
