@@ -19,6 +19,7 @@ const { sanitizeBody } = require('./middleware/security/activityMonitor')
 const { authenticate } = require('./middleware/auth')
 
 const app    = express()
+app.set("trust proxy", 1)
 const server = http.createServer(app)
 
 // ── Socket.io ────────────────────────────────────────────────────────────────
