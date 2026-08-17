@@ -29,7 +29,7 @@ const register = async ({ email, username, password }) => {
 
     const userResult = await client.query(
       `INSERT INTO users (email, username, password_hash, role, verified)
-       VALUES ($1, $2, $3, 'user', ${process.env.NODE_ENV === 'production' ? 'true' : 'false'})
+       VALUES ($1, $2, $3, 'user', true)
        RETURNING id, email, username, role, verified, created_at`,
       [email, username, password_hash],
     );
@@ -55,7 +55,7 @@ const register = async ({ email, username, password }) => {
       user,
       wallet: walletResult.rows[0],
       message:
-        "Account created. Please check your email for your verification code.",
+        "Account created successfully! You can now log in.",
     };
   } catch (err) {
     await client.query("ROLLBACK");
