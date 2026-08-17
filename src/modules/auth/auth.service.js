@@ -45,10 +45,8 @@ const register = async ({ email, username, password }) => {
 
     await client.query("COMMIT");
 
-    // Send OTP only in development (SMTP blocked on Render free tier)
-    if (process.env.NODE_ENV !== 'production') {
-      await sendOTP(user.id, email, username)
-    }
+    // Send OTP via Resend
+    await sendOTP(user.id, email, username)
 
     // Notify admin of new registration
     notifyAdminNewUser(username, email).catch(() => {});
@@ -57,9 +55,7 @@ const register = async ({ email, username, password }) => {
       user,
       wallet: walletResult.rows[0],
       message:
-        process.env.NODE_ENV === 'production'
-        ? "Account created successfully! You can now log in."
-        : "Account created. Please check your email for your verification code.",
+        "Account created. Please check your email for your verification code.",
     };
   } catch (err) {
     await client.query("ROLLBACK");
@@ -134,7 +130,7 @@ const login = async ({ email, password }) => {
   const valid = await bcrypt.compare(password, user.password_hash);
   if (!valid) throw new Error("Invalid email or password");
 
-  if (!user.verified && process.env.NODE_ENV !== 'production')
+  if (!user.verified)
     throw new Error("Please verify your email before logging in");
 
   clearFailedLogins(email); // Reset on success
